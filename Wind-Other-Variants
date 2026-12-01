@@ -15896,6 +15896,19 @@ do
                 end,
             })
             tab:Space()
+            if win.SetLayoutMode then
+                win._LayoutSegmented = tab:Segmented({
+                    Title = "Layout",
+                    Desc = "Icon Only, Default, atau New Form",
+                    Values = { "Icon Only", "Default", "New Form" },
+                    Value = win:GetLayoutMode(),
+                    Width = 300,
+                    Callback = function(v)
+                        win:SetLayoutMode(v)
+                    end,
+                })
+                tab:Space()
+            end
             tab:Button({
                 Title = "Destroy Window",
                 Color = Color3.fromHex("#ff4830"),
@@ -15905,9 +15918,732 @@ do
                     win:Destroy()
                 end,
             })
+            win._SettingsTab = tab
             return tab
         end
 
+        return win
+    end
+
+    I.getGui = getGui
+    I.makeDraggable = makeDraggable
+end
+
+-- ============================================================================
+--  Layout modes: "Icon Only" | "Default" | "New Form"
+--    Window:SetLayoutMode("Icon Only" | "Default" | "New Form")
+--    Window:GetLayoutMode()  -> "Icon Only" | "Default" | "New Form"
+--    CreateWindow({ Layout = "New Form" })  -- mode awal (opsional)
+-- ============================================================================
+do
+    local I = aa._PlusInternals
+    local RunSvc, New, Tween, Round = I.RunSvc, I.New, I.Tween, I.Round
+    local AddSignal, SafeCallback = I.AddSignal, I.SafeCallback
+    local fontOf, makeIcon, Quint, Out = I.fontOf, I.makeIcon, I.Quint, I.Out
+    local getGui, makeDraggable = I.getGui, I.makeDraggable
+    local Players = I.cref(game:GetService("Players"))
+    local TextSvc = I.cref(game:GetService("TextService"))
+
+    local LABELS = { Default = "Default", IconOnly = "Icon Only", NewForm = "New Form" }
+    local ALIAS = {
+        default = "Default", classic = "Default", full = "Default",
+        icononly = "IconOnly", ["icon only"] = "IconOnly", ["icon_only"] = "IconOnly", collapsed = "IconOnly",
+        newform = "NewForm", ["new form"] = "NewForm", ["new_form"] = "NewForm",
+    }
+    local function normMode(m)
+        if m == nil then
+            return nil
+        end
+        return ALIAS[string.lower(tostring(m))]
+    end
+
+    local ICON_W = 64
+    local HEADER_H = 64
+    local WHITE = Color3.new(1, 1, 1)
+
+    local function firstChar(s)
+        s = tostring(s or "")
+        local ok, c = pcall(function()
+            return utf8.char(utf8.codepoint(s, 1))
+        end)
+        return ok and c or string.sub(s, 1, 1)
+    end
+
+    local function textWidth(text, size)
+        local ok, v = pcall(function()
+            return TextSvc:GetTextSize(text, size, Enum.Font.GothamMedium, Vector2.new(1000, 100)).X
+        end)
+        return ok and v or (#text * (size * 0.55))
+    end
+
+    local function attachLayout(win, cfg)
+        local main = win.UIElements and win.UIElements.Main
+        local inner = main and main:FindFirstChild("Main")
+        local sidebar = win.UIElements and win.UIElements.SideBarContainer
+        local mainBar = win.UIElements and win.UIElements.MainBar
+        local sideScroll = win.UIElements and win.UIElements.SideBar
+        if not (main and inner and sidebar and mainBar and sideScroll) then
+            return
+        end
+
+        local mode = "Default"
+        local alive = true
+        local orig -- diambil saat pertama kali mode berubah
+        local tabMemo, secMemo, sideHidden, hidden = {}, {}, {}, {}
+        local header, dock
+
+        local function capture()
+            if orig then
+                return
+            end
+            orig = {
+                SideSize = sidebar.Size,
+                SideScrollSize = sideScroll.Size,
+                BarSize = mainBar.Size,
+                BarPos = mainBar.Position,
+                BarAnchor = mainBar.AnchorPoint,
+                Width = win.SideBarWidth or 200,
+            }
+        end
+
+        local function tabsList()
+            local out = {}
+            local tm = win.TabModule
+            if tm and tm.Tabs then
+                for _, t in pairs(tm.Tabs) do
+                    table.insert(out, t)
+                end
+            end
+            table.sort(out, function(x, y)
+                return (x.Index or 0) < (y.Index or 0)
+            end)
+            return out
+        end
+
+        -- ================= Icon Only =================
+        local function iconTab(t)
+            if tabMemo[t] then
+                return
+            end
+            local f = t.UIElements and t.UIElements.Main and t.UIElements.Main:FindFirstChild("Frame")
+            if not f then
+                return
+            end
+            local lbl = f:FindFirstChild("TextLabel")
+            local lay = f:FindFirstChildOfClass("UIListLayout")
+            tabMemo[t] = {
+                Lbl = lbl,
+                Lay = lay,
+                Text = lbl and lbl.Text,
+                Size = lbl and lbl.Size,
+                XAlign = lbl and lbl.TextXAlignment,
+                Visible = lbl and lbl.Visible,
+                HAlign = lay and lay.HorizontalAlignment,
+            }
+            if lay then
+                lay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+            end
+            if lbl then
+                if t.Icon then
+                    lbl.Visible = false
+                else
+                    lbl.Text = string.upper(firstChar(t.Title))
+                    lbl.Size = UDim2.new(1, 0, 0, 0)
+                    lbl.TextXAlignment = Enum.TextXAlignment.Center
+                end
+            end
+        end
+
+        local function iconSections()
+            for _, c in ipairs(sideScroll.Frame:GetChildren()) do
+                if c:IsA("Frame") and not secMemo[c] then
+                    local btn = c:FindFirstChildWhichIsA("TextButton")
+                    local content = c:FindFirstChild("Content")
+                    if btn and content then
+                        local lbl = btn:FindFirstChildWhichIsA("TextLabel")
+                        local lay = btn:FindFirstChildOfClass("UIListLayout")
+                        local chev
+                        for _, k in ipairs(btn:GetChildren()) do
+                            if k:IsA("Frame") then
+                                chev = k
+                            end
+                        end
+                        secMemo[c] = {
+                            Lbl = lbl, Lay = lay, Chev = chev,
+                            Text = lbl and lbl.Text, Size = lbl and lbl.Size,
+                            XAlign = lbl and lbl.TextXAlignment,
+                            Visible = lbl and lbl.Visible,
+                            ChevVisible = chev and chev.Visible,
+                            HAlign = lay and lay.HorizontalAlignment,
+                        }
+                        if lay then
+                            lay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+                        end
+                        if chev then
+                            chev.Visible = false
+                        end
+                        if lbl then
+                            lbl.Text = string.upper(string.sub(tostring(lbl.Text), 1, 3))
+                            lbl.TextSize = 11
+                            lbl.Size = UDim2.new(1, -4, 1, 0)
+                            lbl.TextXAlignment = Enum.TextXAlignment.Center
+                        end
+                    end
+                end
+            end
+        end
+
+        local function enterIconOnly()
+            capture()
+            win.SideBarWidth = ICON_W
+            local shift = orig.Width - ICON_W
+            Tween(sidebar, 0.25, {
+                Size = UDim2.new(0, ICON_W, orig.SideSize.Y.Scale, orig.SideSize.Y.Offset),
+            }, Quint, Out):Play()
+            Tween(mainBar, 0.25, {
+                Size = UDim2.new(orig.BarSize.X.Scale, orig.BarSize.X.Offset + shift,
+                    orig.BarSize.Y.Scale, orig.BarSize.Y.Offset),
+            }, Quint, Out):Play()
+            for _, c in ipairs(sidebar:GetChildren()) do
+                if c:IsA("GuiObject") and c ~= sideScroll and c.Name ~= "Content" then
+                    sideHidden[c] = c.Visible
+                    c.Visible = false
+                end
+            end
+            sideScroll.Size = UDim2.new(sideScroll.Size.X.Scale, sideScroll.Size.X.Offset, 1, 0)
+            for _, t in ipairs(tabsList()) do
+                iconTab(t)
+            end
+            iconSections()
+        end
+
+        local function exitIconOnly()
+            win.SideBarWidth = orig.Width
+            Tween(sidebar, 0.25, { Size = orig.SideSize }, Quint, Out):Play()
+            Tween(mainBar, 0.25, { Size = orig.BarSize }, Quint, Out):Play()
+            sideScroll.Size = orig.SideScrollSize
+            for c, v in pairs(sideHidden) do
+                if c.Parent then
+                    c.Visible = v
+                end
+            end
+            sideHidden = {}
+            for _, m in pairs(tabMemo) do
+                if m.Lbl and m.Lbl.Parent then
+                    m.Lbl.Text, m.Lbl.Size = m.Text, m.Size
+                    m.Lbl.TextXAlignment, m.Lbl.Visible = m.XAlign, m.Visible
+                end
+                if m.Lay and m.Lay.Parent then
+                    m.Lay.HorizontalAlignment = m.HAlign
+                end
+            end
+            tabMemo = {}
+            for _, m in pairs(secMemo) do
+                if m.Lbl and m.Lbl.Parent then
+                    m.Lbl.Text, m.Lbl.Size = m.Text, m.Size
+                    m.Lbl.TextSize = 14
+                    m.Lbl.TextXAlignment, m.Lbl.Visible = m.XAlign, m.Visible
+                end
+                if m.Lay and m.Lay.Parent then
+                    m.Lay.HorizontalAlignment = m.HAlign
+                end
+                if m.Chev and m.Chev.Parent then
+                    m.Chev.Visible = m.ChevVisible
+                end
+            end
+            secMemo = {}
+        end
+
+        -- ================= New Form =================
+        local function buildHeader()
+            local title = New("TextLabel", {
+                Name = "Title",
+                Size = UDim2.new(1, -170, 0, 26),
+                Position = UDim2.new(0, 22, 0, 16),
+                BackgroundTransparency = 1,
+                Text = tostring(win.Title or ""),
+                TextSize = 24,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                FontFace = fontOf(Enum.FontWeight.Bold),
+                ThemeTag = { TextColor3 = "Text" },
+            })
+            local sub = New("TextLabel", {
+                Name = "Sub",
+                Size = UDim2.new(1, -170, 0, 16),
+                Position = UDim2.new(0, 22, 0, 42),
+                BackgroundTransparency = 1,
+                Text = tostring(win.Author or ""),
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                TextTransparency = 0.45,
+                FontFace = fontOf(Enum.FontWeight.Medium),
+                ThemeTag = { TextColor3 = "Text" },
+            })
+            local dot = Round(99, "Squircle", {
+                Size = UDim2.new(0, 8, 0, 8),
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 12, 0.5, 0),
+                ImageColor3 = Color3.fromRGB(48, 209, 88),
+            })
+            local badgeText = New("TextLabel", {
+                Size = UDim2.new(1, -28, 1, 0),
+                Position = UDim2.new(0, 26, 0, 0),
+                BackgroundTransparency = 1,
+                Text = LABELS.NewForm,
+                TextSize = 12,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                FontFace = fontOf(Enum.FontWeight.SemiBold),
+                ThemeTag = { TextColor3 = "Text" },
+            })
+            local badge = Round(99, "Squircle", {
+                Name = "ModeBadge",
+                Size = UDim2.new(0, 96, 0, 30),
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -22, 0, 18),
+                ImageTransparency = 0.9,
+                ThemeTag = { ImageColor3 = "Text" },
+            }, { dot, badgeText })
+            local grab = Round(99, "Squircle", {
+                Name = "Grab",
+                Size = UDim2.new(0, 92, 0, 22),
+                AnchorPoint = Vector2.new(0.5, 0),
+                Position = UDim2.new(0.5, 0, 0, -10),
+                ImageColor3 = Color3.fromRGB(40, 42, 50),
+                ImageTransparency = 0.1,
+                ZIndex = 5,
+            }, {
+                New("TextLabel", {
+                    Size = UDim2.new(1, 0, 1, 0),
+                    BackgroundTransparency = 1,
+                    Text = "•  •  •",
+                    TextSize = 12,
+                    TextColor3 = Color3.fromRGB(220, 220, 225),
+                    FontFace = fontOf(Enum.FontWeight.Bold),
+                    ZIndex = 6,
+                }),
+            })
+            grab.Active = true
+            header = New("Frame", {
+                Name = "NewFormHeader",
+                Size = UDim2.new(1, 0, 0, HEADER_H),
+                BackgroundTransparency = 1,
+                ZIndex = 20,
+                Parent = inner,
+            }, { title, sub, badge, grab })
+            makeDraggable(grab, main)
+        end
+
+        local function buildDock()
+            local gui = getGui()
+            local root = New("Frame", {
+                Name = "WindUIPlusDock",
+                Size = UDim2.new(1, 0, 1, 0),
+                BackgroundTransparency = 1,
+                Parent = gui,
+            })
+            local frame = New("Frame", {
+                Name = "Dock",
+                Size = UDim2.new(0, 0, 0, 56),
+                AutomaticSize = Enum.AutomaticSize.X,
+                AnchorPoint = Vector2.new(0.5, 0),
+                BackgroundTransparency = 1,
+                Parent = root,
+            }, {
+                New("UIListLayout", {
+                    FillDirection = Enum.FillDirection.Horizontal,
+                    Padding = UDim.new(0, 14),
+                    VerticalAlignment = Enum.VerticalAlignment.Center,
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                }),
+            })
+
+            local function island(order, withPad)
+                local f = Round(99, "Squircle", {
+                    Name = "Island" .. order,
+                    Size = UDim2.new(0, 0, 0, 56),
+                    AutomaticSize = Enum.AutomaticSize.X,
+                    ImageColor3 = Color3.fromRGB(22, 24, 30),
+                    ImageTransparency = 0.3,
+                    LayoutOrder = order,
+                    Parent = frame,
+                }, {
+                    New("UIListLayout", {
+                        FillDirection = Enum.FillDirection.Horizontal,
+                        VerticalAlignment = Enum.VerticalAlignment.Center,
+                        Padding = UDim.new(0, 6),
+                        SortOrder = Enum.SortOrder.LayoutOrder,
+                    }),
+                    New("UIPadding", {
+                        PaddingLeft = UDim.new(0, withPad or 10),
+                        PaddingRight = UDim.new(0, withPad or 10),
+                    }),
+                    (Round(99, "SquircleOutline", {
+                        Name = "Rim",
+                        Size = UDim2.new(1, 0, 1, 0),
+                        ImageColor3 = WHITE,
+                        ImageTransparency = 0.78,
+                        ZIndex = 0,
+                    })),
+                })
+                return f
+            end
+
+            local function iconBtn(parent, order, iconName, cb)
+                local b = New("TextButton", {
+                    Name = "Btn" .. order,
+                    Size = UDim2.new(0, 38, 0, 38),
+                    BackgroundTransparency = 1,
+                    Text = "",
+                    AutoButtonColor = false,
+                    LayoutOrder = order,
+                    Parent = parent,
+                })
+                local ic = makeIcon(iconName, 22, WHITE)
+                if ic then
+                    ic.AnchorPoint = Vector2.new(0.5, 0.5)
+                    ic.Position = UDim2.new(0.5, 0, 0.5, 0)
+                    ic.Parent = b
+                else
+                    New("TextLabel", {
+                        Size = UDim2.new(1, 0, 1, 0),
+                        BackgroundTransparency = 1,
+                        Text = "●",
+                        TextSize = 16,
+                        TextColor3 = WHITE,
+                        Parent = b,
+                    })
+                end
+                AddSignal(b.MouseButton1Click, cb)
+                return b
+            end
+
+            -- ---- pulau kiri: avatar, settings, keybind (+badge)
+            local left = island(1)
+            local avatar = Round(99, "Squircle", {
+                Name = "Avatar",
+                Size = UDim2.new(0, 38, 0, 38),
+                ImageColor3 = Color3.fromRGB(60, 62, 70),
+                LayoutOrder = 1,
+                Parent = left,
+            })
+            local avatarImg = New("ImageLabel", {
+                Size = UDim2.new(1, 0, 1, 0),
+                BackgroundTransparency = 1,
+                Image = "",
+                Parent = avatar,
+            }, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+            task.spawn(function()
+                local lp = Players.LocalPlayer
+                if not lp then
+                    return
+                end
+                local ok, img = pcall(function()
+                    return (Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100))
+                end)
+                if ok and avatarImg.Parent then
+                    avatarImg.Image = img
+                end
+            end)
+            iconBtn(left, 2, "settings", function()
+                if win._SettingsTab and win._SettingsTab.Index then
+                    win:SelectTab(win._SettingsTab.Index)
+                end
+            end)
+            local kb = iconBtn(left, 3, "command", function()
+                win:ToggleKeybindMenu()
+            end)
+            local badgeTxt = New("TextLabel", {
+                Size = UDim2.new(1, 0, 1, 0),
+                BackgroundTransparency = 1,
+                Text = "0",
+                TextSize = 10,
+                TextColor3 = WHITE,
+                FontFace = fontOf(Enum.FontWeight.Bold),
+            })
+            local badge = Round(99, "Squircle", {
+                Name = "Badge",
+                Size = UDim2.new(0, 16, 0, 16),
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, 2, 0, -2),
+                ImageColor3 = Color3.fromRGB(10, 132, 255),
+                ZIndex = 5,
+                Visible = false,
+            }, { badgeTxt })
+            badge.Parent = kb
+
+            -- ---- pulau tengah: segmented tab
+            local mid = island(2, 8)
+            local scroller = New("ScrollingFrame", {
+                Name = "Tabs",
+                Size = UDim2.new(0, 120, 0, 44),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ScrollBarThickness = 0,
+                ScrollingDirection = Enum.ScrollingDirection.X,
+                CanvasSize = UDim2.new(0, 0, 0, 0),
+                ClipsDescendants = true,
+                Parent = mid,
+            })
+            local sel = Round(99, "Squircle", {
+                Name = "Selected",
+                Size = UDim2.new(0, 80, 1, 0),
+                ImageColor3 = WHITE,
+                ImageTransparency = 0.82,
+                ZIndex = 1,
+                Visible = false,
+                Parent = scroller,
+            }, {
+                (Round(99, "SquircleOutline", {
+                    Size = UDim2.new(1, 0, 1, 0),
+                    ImageColor3 = WHITE,
+                    ImageTransparency = 0.65,
+                })),
+            })
+            local segs = {}
+            local signature = ""
+
+            local function moveSel(animate)
+                local idx = win.TabModule and win.TabModule.SelectedTab
+                local s = idx and segs[idx]
+                if not s then
+                    sel.Visible = false
+                    return
+                end
+                sel.Visible = true
+                local props = { Position = UDim2.new(0, s.X, 0, 0), Size = UDim2.new(0, s.W, 1, 0) }
+                if animate then
+                    Tween(sel, 0.28, props, Quint, Out):Play()
+                else
+                    sel.Position, sel.Size = props.Position, props.Size
+                end
+                for i, seg in pairs(segs) do
+                    Tween(seg.Btn, 0.2, { TextTransparency = i == idx and 0 or 0.4 }):Play()
+                end
+                -- pastikan segmen terpilih terlihat
+                local viewW = scroller.AbsoluteSize.X
+                local cx = s.X + s.W / 2 - viewW / 2
+                scroller.CanvasPosition = Vector2.new(math.max(cx, 0), 0)
+            end
+
+            local function rebuildTabs()
+                for _, s in pairs(segs) do
+                    s.Btn:Destroy()
+                end
+                segs = {}
+                local x, parts = 4, {}
+                for _, t in ipairs(tabsList()) do
+                    local w = math.max(textWidth(tostring(t.Title), 15) + 36, 72)
+                    local btn = New("TextButton", {
+                        Name = "Seg" .. tostring(t.Index),
+                        Size = UDim2.new(0, w, 1, 0),
+                        Position = UDim2.new(0, x, 0, 0),
+                        BackgroundTransparency = 1,
+                        AutoButtonColor = false,
+                        Text = tostring(t.Title),
+                        RichText = true,
+                        TextSize = 15,
+                        TextColor3 = WHITE,
+                        TextTransparency = 0.4,
+                        FontFace = fontOf(Enum.FontWeight.SemiBold),
+                        ZIndex = 3,
+                        Parent = scroller,
+                    })
+                    local index = t.Index
+                    AddSignal(btn.MouseButton1Click, function()
+                        if not t.Locked then
+                            win:SelectTab(index)
+                        end
+                    end)
+                    segs[index] = { Btn = btn, X = x, W = w }
+                    table.insert(parts, tostring(index) .. ":" .. tostring(t.Title))
+                    x = x + w + 4
+                end
+                local total = x
+                local view = math.min(total, math.max(workspace.CurrentCamera.ViewportSize.X * 0.45, 200))
+                scroller.CanvasSize = UDim2.new(0, total, 0, 0)
+                scroller.Size = UDim2.new(0, view, 0, 44)
+                signature = table.concat(parts, "|")
+                moveSel(false)
+            end
+
+            -- ---- pulau kanan: sembunyikan & tutup
+            local right = island(3)
+            iconBtn(right, 1, "eye-off", function()
+                win:Close()
+            end)
+            iconBtn(right, 2, "x", function()
+                win:Destroy()
+            end)
+
+            rebuildTabs()
+            local lastSel = win.TabModule and win.TabModule.SelectedTab
+            local conn
+            conn = RunSvc.RenderStepped:Connect(function()
+                if not frame.Parent or not main.Parent then
+                    conn:Disconnect()
+                    return
+                end
+                frame.Visible = not win.Closed
+                local ap, sz, ro = main.AbsolutePosition, main.AbsoluteSize, root.AbsolutePosition
+                local vp = workspace.CurrentCamera.ViewportSize
+                local y = math.min(ap.Y - ro.Y + sz.Y + 14, vp.Y - 70)
+                frame.Position = UDim2.fromOffset(ap.X - ro.X + sz.X / 2, y)
+                local cur = win.TabModule and win.TabModule.SelectedTab
+                if cur ~= lastSel then
+                    lastSel = cur
+                    moveSel(true)
+                end
+            end)
+            local poll = true
+            task.spawn(function()
+                while poll and frame.Parent do
+                    local parts = {}
+                    for _, t in ipairs(tabsList()) do
+                        table.insert(parts, tostring(t.Index) .. ":" .. tostring(t.Title))
+                    end
+                    if table.concat(parts, "|") ~= signature then
+                        rebuildTabs()
+                    end
+                    local n = #(win._PlusBinds or {})
+                    badge.Visible = n > 0
+                    badgeTxt.Text = tostring(n)
+                    task.wait(0.25)
+                end
+            end)
+            return {
+                Destroy = function()
+                    poll = false
+                    if conn then
+                        conn:Disconnect()
+                    end
+                    root:Destroy()
+                end,
+            }
+        end
+
+        local function enterNewForm()
+            capture()
+            for _, c in ipairs(inner:GetChildren()) do
+                if c:IsA("GuiObject") and c ~= mainBar then
+                    hidden[c] = c.Visible
+                    c.Visible = false
+                end
+            end
+            mainBar.AnchorPoint = Vector2.new(0, 1)
+            mainBar.Position = UDim2.new(0, 0, 1, 0)
+            mainBar.Size = UDim2.new(1, 0, 1, -HEADER_H)
+            buildHeader()
+            dock = buildDock()
+        end
+
+        local function exitNewForm()
+            if dock then
+                dock.Destroy()
+                dock = nil
+            end
+            if header then
+                header:Destroy()
+                header = nil
+            end
+            for c, v in pairs(hidden) do
+                if c.Parent then
+                    c.Visible = v
+                end
+            end
+            hidden = {}
+            mainBar.AnchorPoint = orig.BarAnchor
+            mainBar.Position = orig.BarPos
+            mainBar.Size = orig.BarSize
+        end
+
+        -- ================= API =================
+        local function sync()
+            local seg = win._LayoutSegmented
+            if seg and seg.Set then
+                pcall(function()
+                    seg:Set(LABELS[mode], true)
+                end)
+            end
+        end
+
+        function win.SetLayoutMode(_, m)
+            local nm = normMode(m)
+            if not nm or nm == mode then
+                return mode
+            end
+            if mode == "IconOnly" then
+                exitIconOnly()
+            elseif mode == "NewForm" then
+                exitNewForm()
+            end
+            mode = nm
+            local ok, err = pcall(function()
+                if nm == "IconOnly" then
+                    enterIconOnly()
+                elseif nm == "NewForm" then
+                    enterNewForm()
+                end
+            end)
+            if not ok then
+                warn("[ WindUI Plus ] SetLayoutMode gagal: " .. tostring(err))
+            end
+            sync()
+            return mode
+        end
+        function win.GetLayoutMode(_)
+            return LABELS[mode]
+        end
+        -- alias gaya example.luau
+        function win.SetSidebarMode(_, m)
+            return win:SetLayoutMode(m)
+        end
+        function win.SetSidebarCollapsed(_, v)
+            return win:SetLayoutMode(v and "IconOnly" or "Default")
+        end
+
+        -- tab/section yang dibuat setelah Icon Only aktif ikut diubah
+        task.spawn(function()
+            while alive and main.Parent do
+                if mode == "IconOnly" then
+                    for _, t in ipairs(tabsList()) do
+                        iconTab(t)
+                    end
+                    iconSections()
+                end
+                task.wait(0.5)
+            end
+        end)
+        pcall(function()
+            win:OnDestroy(function()
+                alive = false
+                if dock then
+                    dock.Destroy()
+                    dock = nil
+                end
+            end)
+        end)
+
+        local initial = normMode(cfg and (cfg.Layout or cfg.LayoutMode))
+        if initial and initial ~= "Default" then
+            task.delay(0.8, function()
+                if alive then
+                    win:SetLayoutMode(initial)
+                end
+            end)
+        end
+    end
+
+    local prevCreate = aa.CreateWindow
+    function aa.CreateWindow(selfm, cfg)
+        local win = prevCreate(selfm, cfg)
+        if win then
+            local ok, err = pcall(attachLayout, win, cfg)
+            if not ok then
+                warn("[ WindUI Plus ] Layout mode tidak aktif: " .. tostring(err))
+            end
+        end
         return win
     end
 
