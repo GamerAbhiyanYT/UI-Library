@@ -4731,6 +4731,10 @@ type ConfigType__DARKLUA_TYPE_a = {
                         Size = UDim2.new(ah.Justify == "Between" and 1 or 0, 0, 0, 0),
                         AutomaticSize = ah.Justify == "Between" and "Y" or "XY",
                         FontFace = Font.new(aa.Font, ar == "Desc" and Enum.FontWeight.Medium or Enum.FontWeight.SemiBold),
+                    }, {
+                        ab("UISizeConstraint", {
+                            MinSize = Vector2.new(48, 0),
+                        }),
                     })
             end
             local aq = CreateText(ah.Title, "Title")
@@ -5236,6 +5240,11 @@ type ConfigType__DARKLUA_TYPE_a = {
                         az:SetType(h)
                         b:SetType(h)
                     end
+                elseif d then
+                    f:SetType("Squircle")
+                    aw:SetType("Squircle")
+                    az:SetType("Squircle")
+                    b:SetType("Squircle")
                 end
             end
             return ah
@@ -9689,12 +9698,16 @@ type ConfigType__DARKLUA_TYPE_a = {
                                     Size = UDim2.new(1, 0, 0, 0),
                                     FontFace = Font.new(ak.Font, Enum.FontWeight.Medium),
                                     TextWrapped = true,
+                                    TextTruncate = Enum.TextTruncate.AtEnd,
                                     RichText = true,
                                     AutomaticSize = "Y",
                                     LayoutOrder = 2,
                                     TextXAlignment = "Left",
                                     BackgroundTransparency = 1,
                                 }, {
+                                    al("UISizeConstraint", {
+                                            MinSize = Vector2.new(44, 0),
+                                        }),
                                     al("UIPadding", {
                                             PaddingTop = UDim.new(0, ar.TitlePaddingY),
                                             PaddingBottom = UDim.new(0, ar.TitlePaddingY),
@@ -10954,7 +10967,7 @@ type ConfigType__DARKLUA_TYPE_a = {
                 )
             end
             aw.UIElements.MainBar = ao("Frame", {
-                    Size = UDim2.new(1, - aw.UIElements.SideBarContainer.AbsoluteSize.X, 1, - aw.Topbar.Height),
+                    Size = UDim2.new(1, - aw.SideBarWidth, 1, - aw.Topbar.Height),
                     Position = UDim2.new(1, 0, 1, 0),
                     AnchorPoint = Vector2.new(1, 1),
                     BackgroundTransparency = 1,
@@ -12006,8 +12019,24 @@ type ConfigType__DARKLUA_TYPE_a = {
                 return av.WindUI.UIScale
             end
             function aw.SetUIScale(C, F)
+                F = math.max(tonumber(F) or 1, 0.25)
                 av.WindUI.UIScale = F
                 ap(av.WindUI.UIScaleObj, 0.2, {Scale = F}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+                task.delay(0.22, function()
+                    if aw.TabModule and aw.TabModule.Tabs then
+                        for _, tab in pairs(aw.TabModule.Tabs) do
+                            local cf = tab.UIElements and tab.UIElements.ContainerFrame
+                            if cf and cf.Parent then
+                                cf.AutomaticCanvasSize = Enum.AutomaticSize.None
+                                task.defer(function()
+                                    if cf.Parent then
+                                        cf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+                                    end
+                                end)
+                            end
+                        end
+                    end
+                end)
                 return aw
             end
             function aw.SetToTheCenter(C)
@@ -15696,6 +15725,280 @@ do
         return handle
     end
 
+    -- ========================================================================
+    --  Interactive Dynamic Island (Top / Bottom, Smooth Morphing, Expandable)
+    -- ========================================================================
+    local function createInteractiveIsland(icfg)
+        icfg = icfg or {}
+        local gui = getGui()
+        local posMode = (icfg.Position == "Bottom") and "Bottom" or "Top"
+        local expanded = false
+        local normalSize = UDim2.new(0, 196, 0, 36)
+        local expandedSize = UDim2.new(0, 344, 0, 218)
+
+        local function getAnchorAndPos(modeStr)
+            if modeStr == "Bottom" then
+                return Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -16)
+            end
+            return Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 14)
+        end
+
+        local startAnchor, targetPos = getAnchorAndPos(posMode)
+
+        local island = New("TextButton", {
+            Name = "WindUI_DynamicIsland",
+            Size = UDim2.new(0, 44, 0, 14),
+            AnchorPoint = startAnchor,
+            Position = posMode == "Bottom" and UDim2.new(0.5, 0, 1, 50) or UDim2.new(0.5, 0, 0, -50),
+            BackgroundColor3 = Color3.fromRGB(14, 14, 18),
+            BackgroundTransparency = 0.05,
+            Text = "",
+            AutoButtonColor = false,
+            ClipsDescendants = true,
+            ZIndex = 120,
+            Parent = gui,
+        })
+
+        local islandScale = New("UIScale", { Scale = 0.85, Parent = island })
+        local islandCorner = New("UICorner", { CornerRadius = UDim.new(0, 999), Parent = island })
+        New("UIStroke", {
+            Thickness = 1.2,
+            Color = Color3.fromRGB(255, 255, 255),
+            Transparency = 0.84,
+            Parent = island,
+        })
+
+        -- Compact View (Normal Pill)
+        local compactView = New("Frame", {
+            Name = "CompactView",
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundTransparency = 1,
+            ZIndex = 121,
+            Parent = island,
+        })
+        local dot = New("Frame", {
+            Size = UDim2.new(0, 8, 0, 8),
+            Position = UDim2.new(0, 14, 0.5, 0),
+            AnchorPoint = Vector2.new(0, 0.5),
+            BackgroundColor3 = Color3.fromRGB(52, 199, 89),
+            ZIndex = 122,
+            Parent = compactView,
+        }, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+
+        local compactTitle = New("TextLabel", {
+            Size = UDim2.new(1, -58, 1, 0),
+            Position = UDim2.new(0, 28, 0, 0),
+            BackgroundTransparency = 1,
+            Text = tostring(icfg.Title or "WindUI Active"),
+            TextColor3 = Color3.fromRGB(255, 255, 255),
+            TextSize = 13,
+            FontFace = fontOf(Enum.FontWeight.SemiBold),
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 122,
+            Parent = compactView,
+        })
+        New("TextLabel", {
+            Size = UDim2.new(0, 22, 1, 0),
+            Position = UDim2.new(1, -10, 0, 0),
+            AnchorPoint = Vector2.new(1, 0),
+            BackgroundTransparency = 1,
+            Text = "•••",
+            TextColor3 = Color3.fromRGB(180, 180, 190),
+            TextSize = 12,
+            FontFace = fontOf(Enum.FontWeight.Bold),
+            ZIndex = 122,
+            Parent = compactView,
+        })
+
+        -- Expanded View (Large Interactive UI)
+        local expandedView = New("Frame", {
+            Name = "ExpandedView",
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundTransparency = 1,
+            Visible = false,
+            ZIndex = 121,
+            Parent = island,
+        }, {
+            New("UIPadding", {
+                PaddingTop = UDim.new(0, 14),
+                PaddingBottom = UDim.new(0, 14),
+                PaddingLeft = UDim.new(0, 16),
+                PaddingRight = UDim.new(0, 16),
+            }),
+        })
+
+        local header = New("Frame", {
+            Size = UDim2.new(1, 0, 0, 28),
+            BackgroundTransparency = 1,
+            ZIndex = 122,
+            Parent = expandedView,
+        })
+        local expTitle = New("TextLabel", {
+            Size = UDim2.new(1, -118, 1, 0),
+            BackgroundTransparency = 1,
+            Text = tostring(icfg.Title or "Control Center"),
+            TextColor3 = Color3.fromRGB(255, 255, 255),
+            TextSize = 15,
+            FontFace = fontOf(Enum.FontWeight.Bold),
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 123,
+            Parent = header,
+        })
+
+        local posBtn = New("TextButton", {
+            Size = UDim2.new(0, 56, 0, 24),
+            Position = UDim2.new(1, -54, 0.5, 0),
+            AnchorPoint = Vector2.new(1, 0.5),
+            BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+            BackgroundTransparency = 0.88,
+            Text = posMode == "Top" and "Bawah" or "Atas",
+            TextColor3 = Color3.fromRGB(240, 240, 245),
+            TextSize = 11,
+            FontFace = fontOf(Enum.FontWeight.Medium),
+            AutoButtonColor = false,
+            ZIndex = 123,
+            Parent = header,
+        }, { New("UICorner", { CornerRadius = UDim.new(0, 8) }) })
+
+        local collapseBtn = New("TextButton", {
+            Size = UDim2.new(0, 48, 0, 24),
+            Position = UDim2.new(1, 0, 0.5, 0),
+            AnchorPoint = Vector2.new(1, 0.5),
+            BackgroundColor3 = Color3.fromRGB(10, 132, 255),
+            BackgroundTransparency = 0.12,
+            Text = "Kecil",
+            TextColor3 = Color3.fromRGB(255, 255, 255),
+            TextSize = 11,
+            FontFace = fontOf(Enum.FontWeight.SemiBold),
+            AutoButtonColor = false,
+            ZIndex = 123,
+            Parent = header,
+        }, { New("UICorner", { CornerRadius = UDim.new(0, 8) }) })
+
+        local bodyScroll = New("ScrollingFrame", {
+            Size = UDim2.new(1, 0, 1, -38),
+            Position = UDim2.new(0, 0, 0, 38),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 2,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            ZIndex = 122,
+            Parent = expandedView,
+        }, {
+            New("UIListLayout", {
+                Padding = UDim.new(0, 8),
+                FillDirection = Enum.FillDirection.Vertical,
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }),
+        })
+
+        local IslandAPI = {}
+
+        function IslandAPI:Expand()
+            if expanded then
+                return
+            end
+            expanded = true
+            compactView.Visible = false
+            expandedView.Visible = true
+            Tween(island, 0.45, { Size = expandedSize, BackgroundTransparency = 0.03 }, Quint, Out):Play()
+            Tween(islandCorner, 0.4, { CornerRadius = UDim.new(0, 24) }, Quint, Out):Play()
+            Tween(islandScale, 0.45, { Scale = 1 }, Enum.EasingStyle.Back, Out):Play()
+        end
+
+        function IslandAPI:Collapse()
+            if not expanded then
+                return
+            end
+            expanded = false
+            expandedView.Visible = false
+            compactView.Visible = true
+            Tween(island, 0.42, { Size = normalSize, BackgroundTransparency = 0.05 }, Quint, Out):Play()
+            Tween(islandCorner, 0.38, { CornerRadius = UDim.new(0, 999) }, Quint, Out):Play()
+            Tween(islandScale, 0.35, { Scale = 1 }, Quint, Out):Play()
+        end
+
+        function IslandAPI:SetPosition(newMode)
+            if newMode ~= "Top" and newMode ~= "Bottom" then
+                return
+            end
+            posMode = newMode
+            posBtn.Text = posMode == "Top" and "Bawah" or "Atas"
+            local newAnchor, newPos = getAnchorAndPos(posMode)
+            island.AnchorPoint = newAnchor
+            Tween(island, 0.5, { Position = newPos }, Quint, Out):Play()
+        end
+
+        function IslandAPI:SetStatus(titleText, dotColor)
+            if titleText then
+                compactTitle.Text = tostring(titleText)
+                expTitle.Text = tostring(titleText)
+            end
+            if dotColor then
+                dot.BackgroundColor3 = dotColor
+            end
+        end
+
+        function IslandAPI:AddAction(label, cb)
+            local row = New("TextButton", {
+                Size = UDim2.new(1, 0, 0, 34),
+                BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+                BackgroundTransparency = 0.93,
+                Text = "   " .. tostring(label),
+                TextColor3 = Color3.fromRGB(245, 245, 248),
+                TextSize = 13,
+                FontFace = fontOf(Enum.FontWeight.Medium),
+                TextXAlignment = Enum.TextXAlignment.Left,
+                AutoButtonColor = false,
+                ZIndex = 123,
+                Parent = bodyScroll,
+            }, { New("UICorner", { CornerRadius = UDim.new(0, 10) }) })
+
+            AddSignal(row.MouseEnter, function()
+                Tween(row, 0.15, { BackgroundTransparency = 0.85 }, Quint, Out):Play()
+            end)
+            AddSignal(row.MouseLeave, function()
+                Tween(row, 0.15, { BackgroundTransparency = 0.93 }, Quint, Out):Play()
+            end)
+            AddSignal(row.MouseButton1Click, function()
+                SafeCallback(cb, row)
+            end)
+            return row
+        end
+
+        function IslandAPI:Destroy()
+            if island and island.Parent then
+                island:Destroy()
+            end
+        end
+
+        AddSignal(island.MouseButton1Click, function()
+            if not expanded then
+                IslandAPI:Expand()
+            end
+        end)
+        AddSignal(collapseBtn.MouseButton1Click, function()
+            IslandAPI:Collapse()
+        end)
+        AddSignal(posBtn.MouseButton1Click, function()
+            IslandAPI:SetPosition(posMode == "Top" and "Bottom" or "Top")
+        end)
+
+        task.defer(function()
+            Tween(island, 0.55, { Size = normalSize, Position = targetPos }, Quint, Out):Play()
+            Tween(islandScale, 0.55, { Scale = 1 }, Enum.EasingStyle.Back, Out):Play()
+        end)
+
+        return IslandAPI
+    end
+
+    function aa.CreateDynamicIsland(_, icfg)
+        return createInteractiveIsland(icfg)
+    end
+
     local origNotify = aa.Notify
     function aa.Notify(selfm, cfg)
         cfg = cfg or {}
@@ -15771,7 +16074,7 @@ do
     end
 
     -- ========================================================================
-    --  Window API: KeybindMenu, SettingsTab
+    --  Window API: KeybindMenu, DynamicIsland, SettingsTab
     -- ========================================================================
     local prevCreate = aa.CreateWindow
     function aa.CreateWindow(selfm, cfg)
@@ -15804,6 +16107,40 @@ do
             return hud and hud:IsVisible() or false
         end
 
+        -- Dynamic Island Interaktif Opsional per Window
+        local icfg = cfg and cfg.DynamicIsland
+        local islandCtrl
+        if icfg then
+            local opts = type(icfg) == "table" and icfg or { Title = win.Title or "WindUI" }
+            islandCtrl = createInteractiveIsland(opts)
+            islandCtrl:AddAction("Buka / Tutup Window", function()
+                if win.Closed then
+                    win:Open()
+                else
+                    win:Close()
+                end
+            end)
+            islandCtrl:AddAction("Ganti Layout (Default / New Form)", function()
+                if win.SetLayoutMode and win.GetLayoutMode then
+                    win:SetLayoutMode(win:GetLayoutMode() == "New Form" and "Default" or "New Form")
+                end
+            end)
+            islandCtrl:AddAction("Toggle Keybind HUD", function()
+                win:ToggleKeybindMenu()
+            end)
+        end
+        function win.GetDynamicIsland(_)
+            return islandCtrl
+        end
+        function win.SetDynamicIslandPosition(_, pos)
+            if not islandCtrl then
+                islandCtrl = createInteractiveIsland({ Title = win.Title or "WindUI", Position = pos })
+            else
+                islandCtrl:SetPosition(pos)
+            end
+            return islandCtrl
+        end
+
         local cleaned = false
         local function cleanup()
             if cleaned then
@@ -15813,6 +16150,10 @@ do
             if hud then
                 hud:Destroy()
                 hud = nil
+            end
+            if islandCtrl then
+                islandCtrl:Destroy()
+                islandCtrl = nil
             end
             for _, p in ipairs(pins) do
                 pcall(function()
@@ -15825,7 +16166,6 @@ do
                 Notif.Holder = nil
             end
         end
-        -- jalan juga saat window ditutup lewat tombol X topbar
         pcall(function()
             win:OnDestroy(cleanup)
         end)
@@ -15931,13 +16271,10 @@ end
 
 -- ============================================================================
 --  Layout modes: "Icon Only" | "Default" | "New Form"
---    Window:SetLayoutMode("Icon Only" | "Default" | "New Form")
---    Window:GetLayoutMode()  -> "Icon Only" | "Default" | "New Form"
---    CreateWindow({ Layout = "New Form" })  -- mode awal (opsional)
 -- ============================================================================
 do
     local I = aa._PlusInternals
-    local RunSvc, New, Tween, Round = I.RunSvc, I.New, I.Tween, I.Round
+    local UIS, RunSvc, New, Tween, Round = I.UIS, I.RunSvc, I.New, I.Tween, I.Round
     local AddSignal, SafeCallback = I.AddSignal, I.SafeCallback
     local fontOf, makeIcon, Quint, Out = I.fontOf, I.makeIcon, I.Quint, I.Out
     local getGui, makeDraggable = I.getGui, I.makeDraggable
@@ -15988,7 +16325,7 @@ do
 
         local mode = "Default"
         local alive = true
-        local orig -- diambil saat pertama kali mode berubah
+        local orig
         local tabMemo, secMemo, sideHidden, hidden = {}, {}, {}, {}
         local header, dock
 
@@ -15996,13 +16333,14 @@ do
             if orig then
                 return
             end
+            local baseW = win.SideBarWidth or 200
             orig = {
-                SideSize = sidebar.Size,
+                SideSize = UDim2.new(0, baseW, sidebar.Size.Y.Scale, sidebar.Size.Y.Offset),
                 SideScrollSize = sideScroll.Size,
-                BarSize = mainBar.Size,
-                BarPos = mainBar.Position,
-                BarAnchor = mainBar.AnchorPoint,
-                Width = win.SideBarWidth or 200,
+                BarSize = UDim2.new(1, -baseW, mainBar.Size.Y.Scale, mainBar.Size.Y.Offset),
+                BarPos = UDim2.new(1, 0, 1, 0),
+                BarAnchor = Vector2.new(1, 1),
+                Width = baseW,
             }
         end
 
@@ -16096,13 +16434,11 @@ do
         local function enterIconOnly()
             capture()
             win.SideBarWidth = ICON_W
-            local shift = orig.Width - ICON_W
             Tween(sidebar, 0.25, {
                 Size = UDim2.new(0, ICON_W, orig.SideSize.Y.Scale, orig.SideSize.Y.Offset),
             }, Quint, Out):Play()
             Tween(mainBar, 0.25, {
-                Size = UDim2.new(orig.BarSize.X.Scale, orig.BarSize.X.Offset + shift,
-                    orig.BarSize.Y.Scale, orig.BarSize.Y.Offset),
+                Size = UDim2.new(1, -ICON_W, orig.BarSize.Y.Scale, orig.BarSize.Y.Offset),
             }, Quint, Out):Play()
             for _, c in ipairs(sidebar:GetChildren()) do
                 if c:IsA("GuiObject") and c ~= sideScroll and c.Name ~= "Content" then
@@ -16154,7 +16490,7 @@ do
             secMemo = {}
         end
 
-        -- ================= New Form =================
+        -- ================= New Form & Independent Resizable Dock =================
         local function buildHeader()
             local title = New("TextLabel", {
                 Name = "Title",
@@ -16237,101 +16573,91 @@ do
 
         local function buildDock()
             local gui = getGui()
+            local minDockW = 240
+            local maxDockW = 720
+            local dockW = 390
+            local dockH = 52
+
             local root = New("Frame", {
                 Name = "WindUIPlusDock",
                 Size = UDim2.new(1, 0, 1, 0),
                 BackgroundTransparency = 1,
                 Parent = gui,
             })
+
+            -- Dock stay di tempat (AnchorPoint bawah-tengah layar, independen dari posisi WindUI)
             local frame = New("Frame", {
                 Name = "Dock",
-                Size = UDim2.new(0, 0, 0, 56),
-                AutomaticSize = Enum.AutomaticSize.X,
-                AnchorPoint = Vector2.new(0.5, 0),
-                BackgroundTransparency = 1,
+                Size = UDim2.new(0, dockW, 0, dockH),
+                AnchorPoint = Vector2.new(0.5, 1),
+                Position = UDim2.new(0.5, 0, 1, -16),
+                BackgroundColor3 = Color3.fromRGB(22, 24, 30),
+                BackgroundTransparency = 0.14,
+                ClipsDescendants = true,
+                ZIndex = 40,
                 Parent = root,
             }, {
-                New("UIListLayout", {
-                    FillDirection = Enum.FillDirection.Horizontal,
-                    Padding = UDim.new(0, 14),
-                    VerticalAlignment = Enum.VerticalAlignment.Center,
-                    SortOrder = Enum.SortOrder.LayoutOrder,
+                New("UICorner", { CornerRadius = UDim.new(0, 20) }),
+                New("UIStroke", {
+                    Thickness = 1.2,
+                    Color = WHITE,
+                    Transparency = 0.82,
                 }),
             })
-
-            local function island(order, withPad)
-                local f = Round(99, "Squircle", {
-                    Name = "Island" .. order,
-                    Size = UDim2.new(0, 0, 0, 56),
-                    AutomaticSize = Enum.AutomaticSize.X,
-                    ImageColor3 = Color3.fromRGB(22, 24, 30),
-                    ImageTransparency = 0.3,
-                    LayoutOrder = order,
-                    Parent = frame,
-                }, {
-                    New("UIListLayout", {
-                        FillDirection = Enum.FillDirection.Horizontal,
-                        VerticalAlignment = Enum.VerticalAlignment.Center,
-                        Padding = UDim.new(0, 6),
-                        SortOrder = Enum.SortOrder.LayoutOrder,
-                    }),
-                    New("UIPadding", {
-                        PaddingLeft = UDim.new(0, withPad or 10),
-                        PaddingRight = UDim.new(0, withPad or 10),
-                    }),
-                    (Round(99, "SquircleOutline", {
-                        Name = "Rim",
-                        Size = UDim2.new(1, 0, 1, 0),
-                        ImageColor3 = WHITE,
-                        ImageTransparency = 0.78,
-                        ZIndex = 0,
-                    })),
-                })
-                return f
-            end
 
             local function iconBtn(parent, order, iconName, cb)
                 local b = New("TextButton", {
                     Name = "Btn" .. order,
-                    Size = UDim2.new(0, 38, 0, 38),
-                    BackgroundTransparency = 1,
+                    Size = UDim2.new(0, 34, 0, 34),
+                    BackgroundColor3 = WHITE,
+                    BackgroundTransparency = 0.94,
                     Text = "",
                     AutoButtonColor = false,
                     LayoutOrder = order,
+                    ZIndex = 42,
                     Parent = parent,
-                })
-                local ic = makeIcon(iconName, 22, WHITE)
+                }, { New("UICorner", { CornerRadius = UDim.new(0, 11) }) })
+                local ic = makeIcon(iconName, 19, WHITE)
                 if ic then
                     ic.AnchorPoint = Vector2.new(0.5, 0.5)
                     ic.Position = UDim2.new(0.5, 0, 0.5, 0)
+                    ic.ZIndex = 43
                     ic.Parent = b
-                else
-                    New("TextLabel", {
-                        Size = UDim2.new(1, 0, 1, 0),
-                        BackgroundTransparency = 1,
-                        Text = "●",
-                        TextSize = 16,
-                        TextColor3 = WHITE,
-                        Parent = b,
-                    })
                 end
                 AddSignal(b.MouseButton1Click, cb)
                 return b
             end
 
-            -- ---- pulau kiri: avatar, settings, keybind (+badge)
-            local left = island(1)
+            -- Bagian Kiri Dock: Avatar, Settings, Keybind
+            local leftBox = New("Frame", {
+                Name = "LeftActions",
+                Size = UDim2.new(0, 118, 1, 0),
+                Position = UDim2.new(0, 10, 0, 0),
+                BackgroundTransparency = 1,
+                ZIndex = 41,
+                Parent = frame,
+            }, {
+                New("UIListLayout", {
+                    FillDirection = Enum.FillDirection.Horizontal,
+                    VerticalAlignment = Enum.VerticalAlignment.Center,
+                    Padding = UDim.new(0, 6),
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                }),
+            })
+
             local avatar = Round(99, "Squircle", {
                 Name = "Avatar",
-                Size = UDim2.new(0, 38, 0, 38),
+                Size = UDim2.new(0, 34, 0, 34),
                 ImageColor3 = Color3.fromRGB(60, 62, 70),
                 LayoutOrder = 1,
-                Parent = left,
+                ZIndex = 42,
+                Parent = leftBox,
             })
             local avatarImg = New("ImageLabel", {
                 Size = UDim2.new(1, 0, 1, 0),
                 BackgroundTransparency = 1,
                 Image = "",
+                ZIndex = 43,
                 Parent = avatar,
             }, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) })
             task.spawn(function()
@@ -16340,18 +16666,19 @@ do
                     return
                 end
                 local ok, img = pcall(function()
-                    return (Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100))
+                    return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
                 end)
                 if ok and avatarImg.Parent then
                     avatarImg.Image = img
                 end
             end)
-            iconBtn(left, 2, "settings", function()
+
+            iconBtn(leftBox, 2, "settings", function()
                 if win._SettingsTab and win._SettingsTab.Index then
                     win:SelectTab(win._SettingsTab.Index)
                 end
             end)
-            local kb = iconBtn(left, 3, "command", function()
+            local kb = iconBtn(leftBox, 3, "command", function()
                 win:ToggleKeybindMenu()
             end)
             local badgeTxt = New("TextLabel", {
@@ -16361,46 +16688,148 @@ do
                 TextSize = 10,
                 TextColor3 = WHITE,
                 FontFace = fontOf(Enum.FontWeight.Bold),
+                ZIndex = 45,
             })
             local badge = Round(99, "Squircle", {
                 Name = "Badge",
-                Size = UDim2.new(0, 16, 0, 16),
+                Size = UDim2.new(0, 15, 0, 15),
                 AnchorPoint = Vector2.new(1, 0),
                 Position = UDim2.new(1, 2, 0, -2),
                 ImageColor3 = Color3.fromRGB(10, 132, 255),
-                ZIndex = 5,
+                ZIndex = 44,
                 Visible = false,
             }, { badgeTxt })
             badge.Parent = kb
 
-            -- ---- pulau tengah: segmented tab
-            local mid = island(2, 8)
+            -- Bagian Kanan Dock: Hide & Close + Ruang Resize Handle ")"
+            local rightBox = New("Frame", {
+                Name = "RightActions",
+                Size = UDim2.new(0, 76, 1, 0),
+                AnchorPoint = Vector2.new(1, 0),
+                Position = UDim2.new(1, -18, 0, 0),
+                BackgroundTransparency = 1,
+                ZIndex = 41,
+                Parent = frame,
+            }, {
+                New("UIListLayout", {
+                    FillDirection = Enum.FillDirection.Horizontal,
+                    VerticalAlignment = Enum.VerticalAlignment.Center,
+                    Padding = UDim.new(0, 6),
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                }),
+            })
+            iconBtn(rightBox, 1, "eye-off", function()
+                win:Close()
+            end)
+            iconBtn(rightBox, 2, "x", function()
+                win:Destroy()
+            end)
+
+            -- Bagian Tengah Dock: Scroller Tab yang Otomatis Menyesuaikan Lebar Dock
             local scroller = New("ScrollingFrame", {
                 Name = "Tabs",
-                Size = UDim2.new(0, 120, 0, 44),
+                Size = UDim2.new(1, -232, 0, 38),
+                Position = UDim2.new(0, 132, 0.5, 0),
+                AnchorPoint = Vector2.new(0, 0.5),
                 BackgroundTransparency = 1,
                 BorderSizePixel = 0,
                 ScrollBarThickness = 0,
                 ScrollingDirection = Enum.ScrollingDirection.X,
                 CanvasSize = UDim2.new(0, 0, 0, 0),
                 ClipsDescendants = true,
-                Parent = mid,
+                ZIndex = 41,
+                Parent = frame,
             })
             local sel = Round(99, "Squircle", {
                 Name = "Selected",
-                Size = UDim2.new(0, 80, 1, 0),
+                Size = UDim2.new(0, 72, 1, 0),
                 ImageColor3 = WHITE,
-                ImageTransparency = 0.82,
-                ZIndex = 1,
+                ImageTransparency = 0.84,
+                ZIndex = 41,
                 Visible = false,
                 Parent = scroller,
-            }, {
-                (Round(99, "SquircleOutline", {
-                    Size = UDim2.new(1, 0, 1, 0),
-                    ImageColor3 = WHITE,
-                    ImageTransparency = 0.65,
-                })),
             })
+
+            -- Resize Handle berbentuk lengkungan ")" di sudut kanan bawah Dock
+            local resizeHitbox = New("TextButton", {
+                Name = "ResizeHandle",
+                Size = UDim2.new(0, 22, 0, 24),
+                Position = UDim2.new(1, -1, 1, -1),
+                AnchorPoint = Vector2.new(1, 1),
+                BackgroundTransparency = 1,
+                Text = "",
+                AutoButtonColor = false,
+                ZIndex = 48,
+                Parent = frame,
+            })
+            local curveVisual = New("Frame", {
+                Name = "CurveIndicator",
+                Size = UDim2.new(0, 14, 0, 14),
+                Position = UDim2.new(0.5, 0, 0.5, 0),
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                BackgroundTransparency = 1,
+                ZIndex = 49,
+                Parent = resizeHitbox,
+            }, { New("UICorner", { CornerRadius = UDim.new(0, 10) }) })
+
+            local curveStroke = New("UIStroke", {
+                Thickness = 2.2,
+                Color = WHITE,
+                Transparency = 0.45,
+                Parent = curveVisual,
+            })
+            New("UIGradient", {
+                Rotation = 45,
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 1),
+                    NumberSequenceKeypoint.new(0.45, 1),
+                    NumberSequenceKeypoint.new(0.6, 0),
+                    NumberSequenceKeypoint.new(1, 0),
+                }),
+                Parent = curveStroke,
+            })
+
+            local resizing = false
+            local dragStartX = 0
+            local startDockW = dockW
+
+            AddSignal(resizeHitbox.MouseEnter, function()
+                Tween(curveStroke, 0.15, { Transparency = 0.1, Thickness = 2.8 }, Quint, Out):Play()
+            end)
+            AddSignal(resizeHitbox.MouseLeave, function()
+                if not resizing then
+                    Tween(curveStroke, 0.15, { Transparency = 0.45, Thickness = 2.2 }, Quint, Out):Play()
+                end
+            end)
+            AddSignal(resizeHitbox.InputBegan, function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    resizing = true
+                    dragStartX = input.Position.X
+                    startDockW = frame.Size.X.Offset
+                    Tween(curveStroke, 0.12, { Transparency = 0, Thickness = 3 }, Quint, Out):Play()
+                end
+            end)
+            AddSignal(UIS.InputChanged, function(input)
+                if not resizing then
+                    return
+                end
+                if input.UserInputType == Enum.UserInputType.MouseMovement
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    local scale = math.max(aa.UIScale or 1, 0.25)
+                    local dx = (input.Position.X - dragStartX) / scale
+                    dockW = math.clamp(startDockW + (dx * 2), minDockW, maxDockW)
+                    frame.Size = UDim2.new(0, dockW, 0, dockH)
+                end
+            end)
+            AddSignal(UIS.InputEnded, function(input)
+                if resizing and (input.UserInputType == Enum.UserInputType.MouseButton1
+                    or input.UserInputType == Enum.UserInputType.Touch) then
+                    resizing = false
+                    Tween(curveStroke, 0.18, { Transparency = 0.45, Thickness = 2.2 }, Quint, Out):Play()
+                end
+            end)
+
             local segs = {}
             local signature = ""
 
@@ -16421,7 +16850,6 @@ do
                 for i, seg in pairs(segs) do
                     Tween(seg.Btn, 0.2, { TextTransparency = i == idx and 0 or 0.4 }):Play()
                 end
-                -- pastikan segmen terpilih terlihat
                 local viewW = scroller.AbsoluteSize.X
                 local cx = s.X + s.W / 2 - viewW / 2
                 scroller.CanvasPosition = Vector2.new(math.max(cx, 0), 0)
@@ -16434,7 +16862,7 @@ do
                 segs = {}
                 local x, parts = 4, {}
                 for _, t in ipairs(tabsList()) do
-                    local w = math.max(textWidth(tostring(t.Title), 15) + 36, 72)
+                    local w = math.max(textWidth(tostring(t.Title), 14) + 28, 64)
                     local btn = New("TextButton", {
                         Name = "Seg" .. tostring(t.Index),
                         Size = UDim2.new(0, w, 1, 0),
@@ -16443,11 +16871,11 @@ do
                         AutoButtonColor = false,
                         Text = tostring(t.Title),
                         RichText = true,
-                        TextSize = 15,
+                        TextSize = 14,
                         TextColor3 = WHITE,
                         TextTransparency = 0.4,
                         FontFace = fontOf(Enum.FontWeight.SemiBold),
-                        ZIndex = 3,
+                        ZIndex = 43,
                         Parent = scroller,
                     })
                     local index = t.Index
@@ -16460,22 +16888,10 @@ do
                     table.insert(parts, tostring(index) .. ":" .. tostring(t.Title))
                     x = x + w + 4
                 end
-                local total = x
-                local view = math.min(total, math.max(workspace.CurrentCamera.ViewportSize.X * 0.45, 200))
-                scroller.CanvasSize = UDim2.new(0, total, 0, 0)
-                scroller.Size = UDim2.new(0, view, 0, 44)
+                scroller.CanvasSize = UDim2.new(0, x, 0, 0)
                 signature = table.concat(parts, "|")
                 moveSel(false)
             end
-
-            -- ---- pulau kanan: sembunyikan & tutup
-            local right = island(3)
-            iconBtn(right, 1, "eye-off", function()
-                win:Close()
-            end)
-            iconBtn(right, 2, "x", function()
-                win:Destroy()
-            end)
 
             rebuildTabs()
             local lastSel = win.TabModule and win.TabModule.SelectedTab
@@ -16486,10 +16902,6 @@ do
                     return
                 end
                 frame.Visible = not win.Closed
-                local ap, sz, ro = main.AbsolutePosition, main.AbsoluteSize, root.AbsolutePosition
-                local vp = workspace.CurrentCamera.ViewportSize
-                local y = math.min(ap.Y - ro.Y + sz.Y + 14, vp.Y - 70)
-                frame.Position = UDim2.fromOffset(ap.X - ro.X + sz.X / 2, y)
                 local cur = win.TabModule and win.TabModule.SelectedTab
                 if cur ~= lastSel then
                     lastSel = cur
@@ -16523,6 +16935,20 @@ do
             }
         end
 
+        local function refreshTabContainers()
+            for _, t in ipairs(tabsList()) do
+                local cf = t.UIElements and t.UIElements.ContainerFrame
+                if cf and cf.Parent then
+                    cf.AutomaticCanvasSize = Enum.AutomaticSize.None
+                    task.defer(function()
+                        if cf.Parent then
+                            cf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+                        end
+                    end)
+                end
+            end
+        end
+
         local function enterNewForm()
             capture()
             for _, c in ipairs(inner:GetChildren()) do
@@ -16536,6 +16962,7 @@ do
             mainBar.Size = UDim2.new(1, 0, 1, -HEADER_H)
             buildHeader()
             dock = buildDock()
+            refreshTabContainers()
         end
 
         local function exitNewForm()
@@ -16553,9 +16980,12 @@ do
                 end
             end
             hidden = {}
+            -- Kembalikan ukuran, posisi, dan sisi MainBar & SideBar secara deterministik
+            sidebar.Size = orig.SideSize
             mainBar.AnchorPoint = orig.BarAnchor
             mainBar.Position = orig.BarPos
             mainBar.Size = orig.BarSize
+            refreshTabContainers()
         end
 
         -- ================= API =================
@@ -16595,7 +17025,6 @@ do
         function win.GetLayoutMode(_)
             return LABELS[mode]
         end
-        -- alias gaya example.luau
         function win.SetSidebarMode(_, m)
             return win:SetLayoutMode(m)
         end
@@ -16603,7 +17032,6 @@ do
             return win:SetLayoutMode(v and "IconOnly" or "Default")
         end
 
-        -- tab/section yang dibuat setelah Icon Only aktif ikut diubah
         task.spawn(function()
             while alive and main.Parent do
                 if mode == "IconOnly" then
